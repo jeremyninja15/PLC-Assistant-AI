@@ -132,7 +132,20 @@ function App() {
     const url = URL.createObjectURL(blob); const a = document.createElement('a');
     a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
   };
-  const pretty = (s) => s.split('\\n').map((line,i) => <p key={i}>{line || '\u00a0'}</p>);
+  const pretty = (s) => s.split(/\\r?\\n/).map((line,i) => {
+    const value = line.trim();
+    if (!value) return <p className="report-space" key={i} />;
+    const heading = value.match(/^#{1,4}\\s+(.+)$/);
+    if (heading) return <h3 className="report-heading" key={i}>{heading[1]}</h3>;
+    const numbered = value.match(/^\\d+[.)]\\s+(.+)$/);
+    if (numbered) return <p className="report-list-item" key={i}><b>{value.match(/^\\d+[.)]/)[0]}</b> {numbered[1]}</p>;
+    if (/^[-•*]\\s+/.test(value)) return <p className="report-list-item" key={i}>• {value.replace(/^[-•*]\\s+/, '')}</p>;
+    if (/^(HECHO VISIBLE|TRADUCCIÓN|INTERPRETACIÓN|DATO NO CONFIRMADO|CONCLUSIÓN|RESUMEN)\\s*:/i.test(value)) {
+      const parts = value.split(/:(.*)/s);
+      return <p key={i}><b>{parts[0]}:</b>{parts[1]}</p>;
+    }
+    return <p key={i}>{value}</p>;
+  });
   return <div className="shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-icon">PLC</div><div><b>PLC Assistant</b><small>INDUSTRIAL AI</small></div></div>
