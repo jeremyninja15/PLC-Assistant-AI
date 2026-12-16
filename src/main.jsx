@@ -21,6 +21,7 @@ function App() {
   const [liveAnswer, setLiveAnswer] = useState('');
   const [liveError, setLiveError] = useState('');
   const [liveVoice, setLiveVoice] = useState(true);
+  const [apiHealth, setApiHealth] = useState(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const liveTimerRef = useRef(null);
@@ -39,6 +40,7 @@ function App() {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     setLiveActive(false); setLiveBusy(false); liveBusyRef.current = false;
   };
+  useEffect(() => { fetch('/api/health').then(r => r.json()).then(setApiHealth).catch(() => setApiHealth(null)); }, []);
   useEffect(() => () => stopLive(), []);
   const askLiveFrame = async (questionText = '') => {
     if (!streamRef.current || liveBusyRef.current) return;
@@ -173,6 +175,7 @@ function App() {
     </aside>
     <main className="main">
       <header><div><div className="eyebrow">AUTOMATIZACIÓN · SOPORTE TÉCNICO</div><h1>Centro de análisis PLC</h1><p>Comprende programas, documentación y lógica de control.</p></div><div className="top-pill"><span/> ASISTENTE DISPONIBLE</div></header>
+      <div className="api-key-status" role="status"><b>CLAVES DE IA</b><span>{apiHealth?.aiConfigured ? `${apiHealth.configuredKeys}/5 claves configuradas` : 'Sin claves configuradas'}</span><small>Configúralas en Railway → Variables: OPENAI_API_KEY_1, OPENAI_API_KEY_2, OPENAI_API_KEY_3, OPENAI_API_KEY_4 y OPENAI_API_KEY_5. Se prueban automáticamente cuando una agota cuota o falla temporalmente. No pegues claves aquí ni en el código.</small></div>
       <div className="live-launch"><div><b>PLC LIVE</b><span>Analiza lo que enfoca tu cámara, sin subir archivos.</span></div><button className={liveOpen?'live-toggle on':'live-toggle'} onClick={()=>{setLiveOpen(v=>!v);if(liveOpen)stopLive();}}> {liveOpen?'Cerrar LIVE':'◉ Iniciar LIVE'} </button></div>
       {liveOpen && <section className="live-panel">
         <div className="live-head"><div><b>VISIÓN EN DIRECTO</b><small>{liveActive ? (liveBusy?'Analizando imagen…':'Cámara activa · analiza cuando preguntas') : 'Modo independiente · no modifica tu espacio de trabajo'}</small></div><button className="live-close" onClick={()=>{stopLive();setLiveOpen(false);}}>Desactivar LIVE ×</button></div>
