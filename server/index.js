@@ -177,8 +177,8 @@ app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
           { type: 'text', text: `Analiza esta imagen PLC/electrónica (${req.file.originalname}). Entrega un informe didáctico, ordenado y completamente en español. Usa títulos y apartados separados. Traduce cualquier texto extranjero y explica cada elemento visible individualmente; no entregues solo una transcripción.` },
           { type: 'image_url', image_url: { url: `data:${mime};base64,${base64}`, detail: 'high' } }
         ]}
-      ]);
-      return res.json({ result, extractedText: '', filename: req.file.originalname, visual: true });
+      ], { requireComplete: true });
+      return res.json({ result, extractedText: `Informe visual de ${req.file.originalname}:\n\n${result}`, filename: req.file.originalname, visual: true });
     }
     const text = (await extractText(req.file)).trim();
     if (!text) return res.status(422).json({ error: 'No se detectó texto. Comprueba que el escaneo tenga buena resolución y contraste.' });
@@ -186,8 +186,8 @@ app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
     const extractionNotice = text.length > clipped.length ? `\n\nAVISO DE COBERTURA: el texto extraído tenía ${text.length} caracteres y se enviaron los primeros 30.000 para análisis. No afirmes que revisaste el contenido omitido.` : '';
     const result = await askAI([
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: `Analiza el archivo ${req.file.originalname}. El contenido siguiente puede proceder de OCR y contener errores. Aplica estrictamente las reglas de evidencia: no completes datos ausentes, no inventes funciones por nombres y no confundas textos de menús con datos del PLC. Entrega el informe con los siete apartados obligatorios, en español claro y con cada bloque/red explicado por separado. Si el archivo solo muestra nombres de bloques y no su lógica, explica esa limitación.\\n\\nTEXTO EXTRAÍDO:\\n${clipped}` }
-    ]);
+      { role: 'user', content: `Analiza el archivo ${req.file.originalname}. El contenido siguiente puede proceder de OCR y contener errores. Aplica estrictamente las reglas de evidencia: no completes datos ausentes, no inventes funciones por nombres y no confundas textos de menús con datos del PLC. Entrega el informe con los siete apartados obligatorios, en español claro y con cada bloque/red explicado por separado. Si el archivo solo muestra nombres de bloques y no su lógica, explica esa limitación.\n\nTEXTO EXTRAÍDO:\n${clipped}${extractionNotice}` }
+    ], { requireComplete: true });
     res.json({ result, extractedText: clipped, filename: req.file.originalname, truncated: text.length > clipped.length });
   } catch (e) { next(e); }
 });
