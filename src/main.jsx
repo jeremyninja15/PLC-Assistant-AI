@@ -72,12 +72,7 @@ function App() {
       streamRef.current = stream;
       setLiveActive(true);
       if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
-      liveTimerRef.current = setInterval(() => {
-        const q = liveQuestionRef.current;
-        liveQuestionRef.current = '';
-        askLiveFrame(q);
-      }, 5000);
-      setTimeout(() => askLiveFrame(''), 900);
+      liveQuestionRef.current = '';
     } catch (e) { stopLive(); setLiveError(e.name === 'NotAllowedError' ? 'Permite el acceso a la cámara en los ajustes del navegador.' : 'No se pudo iniciar la cámara: ' + e.message); }
   };
   const submitLiveQuestion = () => {
@@ -151,12 +146,12 @@ function App() {
       <header><div><div className="eyebrow">AUTOMATIZACIÓN · SOPORTE TÉCNICO</div><h1>Centro de análisis PLC</h1><p>Comprende programas, documentación y lógica de control.</p></div><div className="top-pill"><span/> ASISTENTE DISPONIBLE</div></header>
       <div className="live-launch"><div><b>PLC LIVE</b><span>Analiza lo que enfoca tu cámara, sin subir archivos.</span></div><button className={liveOpen?'live-toggle on':'live-toggle'} onClick={()=>{setLiveOpen(v=>!v);if(liveOpen)stopLive();}}> {liveOpen?'Cerrar LIVE':'◉ Iniciar LIVE'} </button></div>
       {liveOpen && <section className="live-panel">
-        <div className="live-head"><div><b>VISIÓN EN DIRECTO</b><small>{liveActive ? (liveBusy?'Analizando imagen…':'Cámara activa · análisis cada 5 s') : 'Modo independiente · no modifica tu espacio de trabajo'}</small></div><button className="live-close" onClick={()=>{stopLive();setLiveOpen(false);}}>Desactivar LIVE ×</button></div>
+        <div className="live-head"><div><b>VISIÓN EN DIRECTO</b><small>{liveActive ? (liveBusy?'Analizando imagen…':'Cámara activa · analiza cuando preguntas') : 'Modo independiente · no modifica tu espacio de trabajo'}</small></div><button className="live-close" onClick={()=>{stopLive();setLiveOpen(false);}}>Desactivar LIVE ×</button></div>
         <div className="live-grid"><div className="live-camera"><video ref={videoRef} autoPlay muted playsInline/><div className="live-camera-placeholder" style={{display:liveActive?'none':'flex'}}>La cámara aparecerá aquí al activar LIVE</div></div>
         <div className="live-side"><div className="live-answer">{liveBusy?'Observando la imagen…':liveAnswer || 'Activa la cámara y apunta a un equipo, pantalla, placa o esquema eléctrico.'}</div>
         <label className="live-voice-check"><input type="checkbox" checked={liveVoice} onChange={e=>setLiveVoice(e.target.checked)}/> Leer respuestas en voz alta</label>
         <div className="live-compose"><input value={liveQuestion} onChange={e=>setLiveQuestion(e.target.value)} onKeyDown={e=>e.key==='Enter'&&submitLiveQuestion()} placeholder="Pregunta sobre lo que estás enfocando…"/><button disabled={!liveActive||!liveQuestion.trim()||liveBusy} onClick={submitLiveQuestion}>Preguntar</button></div>
-        <div className="live-actions">{!liveActive?<button className="primary" onClick={startLive}>Permitir cámara e iniciar →</button>:<><button onClick={startLiveVoice}>🎙 Hablar</button><button className="live-stop" onClick={stopLive}>Detener cámara</button></>}</div>
+        <div className="live-actions">{!liveActive?<button className="primary" onClick={startLive}>Permitir cámara e iniciar →</button>:<><button onClick={()=>askLiveFrame("Describe lo que ves ahora y destaca elementos técnicos relevantes.")}>◉ Analizar ahora</button><button onClick={startLiveVoice}>🎙 Hablar</button><button className="live-stop" onClick={stopLive}>Detener cámara</button></>}</div>
         {liveError && <div className="error">{liveError}</div>}
         <small className="live-disclaimer">Las imágenes se analizan mediante IA y pueden contener errores. No uses sus respuestas como autorización para intervenir maquinaria energizada.</small></div></div>
       </section>}
