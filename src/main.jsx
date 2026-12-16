@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 
@@ -14,8 +14,90 @@ function App() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [tab, setTab] = useState('analysis');
+  const [liveOpen, setLiveOpen] = useState(false);
+  const [liveActive, setLiveActive] = useState(false);
+  const [liveBusy, setLiveBusy] = useState(false);
+  const [liveQuestion, setLiveQuestion] = useState('');
+  const [liveAnswer, setLiveAnswer] = useState('');
+  const [liveError, setLiveError] = useState('');
+  const [liveVoice, setLiveVoice] = useState(true);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const liveTimerRef = useRef(null);
+  const liveBusyRef = useRef(false);
+  const liveQuestionRef = useRef('');
+  const recognitionRef = useRef(null);
 
   const ready = useMemo(() => Boolean(doc), [doc]);
+  const stopLive = () => {
+    if (liveTimerRef.current) clearInterval(liveTimerRef.current);
+    liveTimerRef.current = null;
+    if (streamRef.current) streamRef.current.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    if (recognitionRef.current) { try { recognitionRef.current.stop(); } catch {} }
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    setLiveActive(false); setLiveBusy(false); liveBusyRef.current = false;
+  };
+  useEffect(() => () => stopLive(), []);
+  const askLiveFrame = async (questionText = '') => {
+    if (!streamRef.current || liveBusyRef.current) return;
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    liveBusyRef.current = true; setLiveBusy(true);
+    try {
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, 960 / video.videoWidth);
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      const image = canvas.toDataURL('image/jpeg', 0.72);
+      const r = await fetch('/api/live', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ image, question: questionText || 'Describe brevemente lo que ves y destaca cualquier elemento técnico relevante.' }) });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || 'No se pudo analizar la imagen.');
+      setLiveAnswer(data.answer);
+      if (questionText && liveVoice && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(data.answer);
+        utterance.lang = 'es-CL'; window.speechSynthesis.speak(utterance);
+      }
+    } catch (e) { setLiveError(e.message); }
+    finally { liveBusyRef.current = false; setLiveBusy(false); }
+  };
+  const startLive = async () => {
+    setLiveError('');
+    if (!navigator.mediaDevices?.getUserMedia) { setLiveError('Este navegador no permite acceder a la cámara. Abre la web mediante HTTPS.'); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ ideal:'environment' }, width:{ ideal:1280 }, height:{ ideal:720 } }, audio:false });
+      streamRef.current = stream;
+      setLiveActive(true);
+      if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
+      liveTimerRef.current = setInterval(() => {
+        const q = liveQuestionRef.current;
+        liveQuestionRef.current = '';
+        askLiveFrame(q);
+      }, 5000);
+      setTimeout(() => askLiveFrame(''), 900);
+    } catch (e) { stopLive(); setLiveError(e.name === 'NotAllowedError' ? 'Permite el acceso a la cámara en los ajustes del navegador.' : 'No se pudo iniciar la cámara: ' + e.message); }
+  };
+  const submitLiveQuestion = () => {
+    const q = liveQuestion.trim();
+    if (!q) return;
+    liveQuestionRef.current = q;
+    setLiveQuestion('');
+    askLiveFrame(q);
+  };
+  const startLiveVoice = () => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) { setLiveError('El reconocimiento de voz no está disponible en este navegador. Puedes escribir tu pregunta.'); return; }
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'es-CL'; recognition.continuous = false; recognition.interimResults = false;
+      recognition.onresult = event => { const q = event.results?.[0]?.[0]?.transcript || ''; if (q) { liveQuestionRef.current = q; askLiveFrame(q); } };
+      recognition.onerror = () => setLiveError('No se pudo reconocer la voz. Revisa el permiso del micrófono o escribe tu pregunta.');
+      recognitionRef.current = recognition; recognition.start();
+    } catch { setLiveError('No se pudo activar el micrófono.'); }
+  };
   const upload = async () => {
     if (!file) return;
     setBusy('analysis'); setError(''); setAnalysis(''); setMessages([]); setRevision('');
@@ -67,6 +149,17 @@ function App() {
     </aside>
     <main className="main">
       <header><div><div className="eyebrow">AUTOMATIZACIÓN · SOPORTE TÉCNICO</div><h1>Centro de análisis PLC</h1><p>Comprende programas, documentación y lógica de control.</p></div><div className="top-pill"><span/> ASISTENTE DISPONIBLE</div></header>
+      <div className="live-launch"><div><b>PLC LIVE</b><span>Analiza lo que enfoca tu cámara, sin subir archivos.</span></div><button className={liveOpen?'live-toggle on':'live-toggle'} onClick={()=>{setLiveOpen(v=>!v);if(liveOpen)stopLive();}}> {liveOpen?'Cerrar LIVE':'◉ Iniciar LIVE'} </button></div>
+      {liveOpen && <section className="live-panel">
+        <div className="live-head"><div><b>VISIÓN EN DIRECTO</b><small>{liveActive ? (liveBusy?'Analizando imagen…':'Cámara activa · análisis cada 5 s') : 'Modo independiente · no modifica tu espacio de trabajo'}</small></div><button className="live-close" onClick={()=>{stopLive();setLiveOpen(false);}}>Desactivar LIVE ×</button></div>
+        <div className="live-grid"><div className="live-camera"><video ref={videoRef} autoPlay muted playsInline/><div className="live-camera-placeholder" style={{display:liveActive?'none':'flex'}}>La cámara aparecerá aquí al activar LIVE</div></div>
+        <div className="live-side"><div className="live-answer">{liveBusy?'Observando la imagen…':liveAnswer || 'Activa la cámara y apunta a un equipo, pantalla, placa o esquema eléctrico.'}</div>
+        <label className="live-voice-check"><input type="checkbox" checked={liveVoice} onChange={e=>setLiveVoice(e.target.checked)}/> Leer respuestas en voz alta</label>
+        <div className="live-compose"><input value={liveQuestion} onChange={e=>setLiveQuestion(e.target.value)} onKeyDown={e=>e.key==='Enter'&&submitLiveQuestion()} placeholder="Pregunta sobre lo que estás enfocando…"/><button disabled={!liveActive||!liveQuestion.trim()||liveBusy} onClick={submitLiveQuestion}>Preguntar</button></div>
+        <div className="live-actions">{!liveActive?<button className="primary" onClick={startLive}>Permitir cámara e iniciar →</button>:<><button onClick={startLiveVoice}>🎙 Hablar</button><button className="live-stop" onClick={stopLive}>Detener cámara</button></>}</div>
+        {liveError && <div className="error">{liveError}</div>}
+        <small className="live-disclaimer">Las imágenes se analizan mediante IA y pueden contener errores. No uses sus respuestas como autorización para intervenir maquinaria energizada.</small></div></div>
+      </section>}
       <section className="workspace">
         <div className="upload-card">
           <div className="section-heading"><div><span className="step">01</span><h2>Documento de trabajo</h2></div><span className="muted">Máx. 15 MB</span></div>
