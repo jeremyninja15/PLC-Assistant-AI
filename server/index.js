@@ -15,7 +15,7 @@ const upload = multer({
     cb(allowed.includes(ext) ? null : new Error('Formato no admitido. Exporta el archivo a PDF, DOCX o texto.'), allowed.includes(ext));
   }
 });
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '8mb' }));
 
 async function extractText(file) {
   const ext = path.extname(file.originalname).toLowerCase();
@@ -55,6 +55,27 @@ async function askAI(messages) {
 const systemPrompt = `Eres PLC Assistant AI, un asistente técnico industrial especializado en automatización, electricidad de control y PLC. Responde en español técnico claro. Identifica fabricante, familia, lenguaje (Ladder/LD, FBD, ST, SFC, IL/AWL u otro) solo cuando haya evidencia; si no, dilo. Explica instrucciones, bloques, variables, entradas/salidas y flujo de ejecución sin inventar direcciones ni significados. Al proponer cambios, entrega el código completo solo si el formato está suficientemente identificado; si faltan datos, pregunta. Distingue hechos observables de hipótesis. Nunca afirmes que un proyecto exportado es compatible con el software del fabricante sin verificarlo. Nunca recomiendes probar cambios directamente en una máquina en producción: conserva el original y valida en simulación o banco de pruebas.`;
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'PLC Assistant AI', aiConfigured: Boolean(process.env.OPENAI_API_KEY) }));
+
+
+app.post('/api/live', async (req, res, next) => {
+  try {
+    const { image, question = '' } = req.body || {};
+    if (typeof image !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(image)) return res.status(400).json({ error: 'No se recibió una imagen válida de la cámara.' });
+    if (image.length > 7 * 1024 * 1024) return res.status(413).json({ error: 'La imagen es demasiado grande. Intenta de nuevo.' });
+    const answer = await askAI([
+      { role: 'system', content: systemPrompt + ' Estás en modo LIVE: interpreta solo lo visible en la imagen actual. Si no puedes leer una etiqueta o identificar un componente con certeza, dilo. No inventes conexiones ni estados internos que la cámara no permita observar. Prioriza seguridad industrial.' },
+      { role: 'user', content: [
+        { type: 'text', text: String(question).slice(0, 1500) || 'Describe brevemente lo que ves.' },
+        { type: 'image_url', image_url: { url: image, detail: 'high' } }
+      ]}
+    ]);
+    res.json({ answer });
+  } catch (e) {
+    const message = e.message || 'Error al analizar la imagen.';
+    if (/image|vision|multimodal|modalit|unsupported|does not support/i.test(message)) return res.status(502).json({ error: 'El modelo configurado no admite análisis de imágenes. Cambia OPENAI_MODEL en Railway por un modelo de OpenRouter con visión y vuelve a intentar.' });
+    next(e);
+  }
+});
 
 app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
   try {
