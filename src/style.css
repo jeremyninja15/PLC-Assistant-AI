@@ -15,3 +15,5 @@
 .report-table tr:last-child td{border-bottom:0}
 .report-divider{border:0;border-top:1px solid #2a3945;margin:17px 0}
 .prose code{background:#1b2933;color:#d7e8b9;padding:1px 4px;border-radius:4px;font-size:.95em}
+
+.api-key-status{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px 15px;margin:0 0 16px;background:#111d27;border:1px solid #30414d;border-radius:10px;font-size:10px;color:#b9c6d0}.api-key-status b{color:#b9f36a;letter-spacing:1px;font-size:9px}.api-key-status span{font-weight:700;color:#e4edf3}.api-key-status small{flex-basis:100%;color:#81919e;line-height:1.5}@media(max-width:620px){.api-key-status{align-items:flex-start;flex-direction:column;gap:6px}}
