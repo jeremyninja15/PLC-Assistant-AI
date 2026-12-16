@@ -87,7 +87,7 @@ async function requestWithKey(messages, key, base, model, timeoutMs = 60000) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
     signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
-    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 5000, messages })
+    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 3800, reasoning: { max_tokens: 768 }, messages })
   });
   const rawBody = await response.text();
   let data = {};
@@ -204,11 +204,20 @@ Separa fabricante, familia/modelo, software, versión y lenguaje. Para cada dato
 Usa una tabla breve con texto original, traducción y dónde aparece/qué identifica. No traduzcas identificadores de forma que se pierda su nombre exacto.
 # 4. Elementos del programa
 Explica cada bloque, red, página, variable o componente por separado. Para cada uno usa: qué se ve, qué significa y qué hace. Si no se ve su lógica interna, dilo y no inventes.
-# 5. Funcionamiento paso a paso
-Describe una secuencia solo si las conexiones y condiciones están visibles. Si no se puede reconstruir, explica qué falta.
+# 5. Qué hace el programa y qué proceso controla
+Esta sección es OBLIGATORIA cuando el archivo contiene lógica de PLC. No te limites a enumerar contactos, bobinas y bloques: explica el funcionamiento global como si enseñaras a alguien a entender la máquina.
+- Identifica el proceso o función que el programa parece controlar, pero solo si las etiquetas, señales y conexiones lo respaldan. Si no se puede identificar, dilo.
+- Describe el recorrido funcional: qué condiciones permiten iniciar, qué entradas/estados intervienen, qué operaciones ejecuta, qué salidas o actuadores gobierna y qué condiciones detienen o bloquean el proceso.
+- Explica la secuencia en orden temporal: estado inicial, habilitación/arranque, etapas o temporizaciones, funcionamiento, parada y rearme, solo cuando la lógica visible lo permita.
+- Para cada salida física visible, indica exactamente qué combinación de condiciones la activa y qué condición la desactiva.
+- Incluye un ejemplo sencillo de funcionamiento normal y, si está visible, qué ocurre ante una alarma o parada. No inventes sensores, válvulas, motores ni cableado que no aparezcan.
+- Distingue expresamente entre el programa lógico del PLC y el circuito eléctrico físico: una captura Ladder no permite reconstruir por sí sola el cableado, alimentación, protecciones ni conexiones de campo. Usa el término “circuito” solo para lo que realmente se vea.
+- Si faltan redes, referencias cruzadas, símbolos o direcciones, indica qué parte del funcionamiento queda sin confirmar.
+# 6. Funcionamiento paso a paso
+Resume la secuencia visible en orden, relacionando redes entre sí. No repitas el apartado anterior: aquí muestra cómo evoluciona la lógica. Si no se puede reconstruir, explica qué falta.
 # 6. Riesgos, dudas y datos no confirmados
 Incluye ambigüedades, señales invertidas, datos ilegibles y límites del análisis.
-# 7. Resumen sencillo
+# 8. Resumen sencillo
 Explica en pocas frases lo que sí se puede concluir.
 
 ANÁLISIS DE LÓGICA PLC (OBLIGATORIO CUANDO HAYA REDES/BLOQUES):
@@ -263,7 +272,7 @@ app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
       const result = await askAI([
         { role: 'system', content: systemPrompt + ' Analiza la imagen como documentación técnica. Responde en español y organiza el informe con secciones numeradas y separadas; traduce cualquier texto extranjero legible e incluye el original entre paréntesis. Reconoce texto, fabricante, modelo, bloques, contactos, bobinas, direcciones y conexiones realmente visibles. Separa transcripción/traducción de explicación e interpretación. Si algo no se distingue, dilo expresamente. No inventes el programa que no aparece.' },
         { role: 'user', content: [
-          { type: 'text', text: `Analiza esta imagen PLC/electrónica (${req.file.originalname}). Entrega un informe didáctico, ordenado y completamente en español. Usa títulos y apartados separados. Traduce cualquier texto extranjero y explica cada elemento visible individualmente; no entregues solo una transcripción.` },
+          { type: 'text', text: `Analiza esta imagen PLC/electrónica (${req.file.originalname}). Entrega un informe didáctico, ordenado y completamente en español. Además de identificar y traducir los elementos, explica QUÉ HACE EL PROGRAMA EN CONJUNTO y qué proceso de la máquina controla: recorrido de señales, condiciones de arranque, secuencia, salidas/actuadores, parada y alarmas cuando estén visibles. No te limites a describir cada contacto por separado. Distingue la lógica PLC del circuito eléctrico físico; no inventes cableado.` },
           { type: 'image_url', image_url: { url: `data:${mime};base64,${base64}`, detail: 'high' } }
         ]}
       ], { requireComplete: false, totalTimeoutMs: 165000 });
@@ -275,7 +284,7 @@ app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
     const extractionNotice = text.length > clipped.length ? `\n\nAVISO DE COBERTURA: el texto extraído tenía ${text.length} caracteres y se enviaron los primeros 30.000 para análisis. No afirmes que revisaste el contenido omitido.` : '';
     const result = await askAI([
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: `Analiza el archivo ${req.file.originalname}. El contenido siguiente puede proceder de OCR y contener errores. Aplica estrictamente las reglas de evidencia: no completes datos ausentes, no inventes funciones por nombres y no confundas textos de menús con datos del PLC. Entrega el informe con los siete apartados obligatorios, en español claro y con cada bloque/red explicado por separado. Si el archivo solo muestra nombres de bloques y no su lógica, explica esa limitación.\n\nTEXTO EXTRAÍDO:\n${clipped}${extractionNotice}` }
+      { role: 'user', content: `Analiza el archivo ${req.file.originalname}. El contenido siguiente puede proceder de OCR y contener errores. Aplica estrictamente las reglas de evidencia: no completes datos ausentes, no inventes funciones por nombres y no confundas textos de menús con datos del PLC. Entrega el informe con los ocho apartados obligatorios, en español claro y con cada bloque/red explicado por separado. Es obligatorio explicar qué hace el programa en conjunto y qué proceso controla, relacionando entradas, condiciones, temporizadores y salidas visibles; no te limites a traducir etiquetas ni enumerar bloques. Si el archivo solo muestra nombres de bloques y no su lógica, explica esa limitación.\n\nTEXTO EXTRAÍDO:\n${clipped}${extractionNotice}` }
     ], { requireComplete: true, totalTimeoutMs: 165000 });
     res.json({ result, extractedText: clipped, filename: req.file.originalname, truncated: text.length > clipped.length });
   } catch (e) { next(e); }
