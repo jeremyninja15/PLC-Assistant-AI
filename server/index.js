@@ -1,0 +1,113 @@
+import express from 'express';
+import multer from 'multer';
+import pdfParse from 'pdf-parse/lib/pdf-parse.js';
+import mammoth from 'mammoth';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const app = express();
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const allowed = ['.pdf','.docx','.txt','.csv','.xml','.json','.st','.scl','.awl','.ld','.fbd','.il','.md','.log'];
+    cb(allowed.includes(ext) ? null : new Error('Formato no admitido. Exporta el archivo a PDF, DOCX o texto.'), allowed.includes(ext));
+  }
+});
+app.use(express.json({ limit: '1mb' }));
+
+async function extractText(file) {
+  const ext = path.extname(file.originalname).toLowerCase();
+  if (ext === '.pdf') {
+    const data = await pdfParse(file.buffer);
+    return data.text;
+  }
+  if (ext === '.docx') {
+    const data = await mammoth.extractRawText({ buffer: file.buffer });
+    return data.value;
+  }
+  return file.buffer.toString('utf8');
+}
+
+async function askAI(messages) {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) {
+    const error = new Error('Falta configurar OPENAI_API_KEY en las variables de entorno.');
+    error.status = 503;
+    throw error;
+  }
+  const base = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
+  const response = await fetch(base + '/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      temperature: 0.2,
+      messages
+    })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error?.message || `Error del proveedor IA: ${response.status}`);
+  return data.choices?.[0]?.message?.content || 'No se recibió contenido del modelo.';
+}
+
+const systemPrompt = `Eres PLC Assistant AI, un asistente técnico industrial especializado en automatización, electricidad de control y PLC. Responde en español técnico claro. Identifica fabricante, familia, lenguaje (Ladder/LD, FBD, ST, SFC, IL/AWL u otro) solo cuando haya evidencia; si no, dilo. Explica instrucciones, bloques, variables, entradas/salidas y flujo de ejecución sin inventar direcciones ni significados. Al proponer cambios, entrega el código completo solo si el formato está suficientemente identificado; si faltan datos, pregunta. Distingue hechos observables de hipótesis. Nunca afirmes que un proyecto exportado es compatible con el software del fabricante sin verificarlo. Nunca recomiendes probar cambios directamente en una máquina en producción: conserva el original y valida en simulación o banco de pruebas.`;
+
+app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'PLC Assistant AI', aiConfigured: Boolean(process.env.OPENAI_API_KEY) }));
+
+app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Selecciona un archivo.' });
+    const text = (await extractText(req.file)).trim();
+    if (!text) return res.status(422).json({ error: 'No se pudo extraer texto. Si es un PDF escaneado o una imagen, necesitará OCR.' });
+    const clipped = text.slice(0, 55000);
+    const result = await askAI([
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: `Analiza este archivo: ${req.file.originalname}\n\nEntrega: 1) tipo de contenido y fabricante probable; 2) lenguaje/estructura; 3) resumen funcional; 4) explicación de elementos importantes; 5) riesgos, ambigüedades y qué información falta. No inventes.\n\nCONTENIDO:\n${clipped}` }
+    ]);
+    res.json({ result, extractedText: clipped, filename: req.file.originalname, truncated: text.length > clipped.length });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/chat', async (req, res, next) => {
+  try {
+    const { question, documentText = '', history = [] } = req.body || {};
+    if (!question?.trim()) return res.status(400).json({ error: 'Escribe una pregunta.' });
+    const safeHistory = Array.isArray(history) ? history.slice(-8).filter(m => ['user','assistant'].includes(m.role)).map(m => ({ role: m.role, content: String(m.content).slice(0, 5000) })) : [];
+    const context = String(documentText).slice(0, 30000);
+    const answer = await askAI([
+      { role: 'system', content: systemPrompt + (context ? `\n\nDocumento de referencia:\n${context}` : '') },
+      ...safeHistory,
+      { role: 'user', content: question.slice(0, 5000) }
+    ]);
+    res.json({ answer });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/revise', async (req, res, next) => {
+  try {
+    const { instruction, documentText = '' } = req.body || {};
+    if (!instruction?.trim() || !documentText.trim()) return res.status(400).json({ error: 'Falta el documento o la instrucción de cambio.' });
+    const revised = await askAI([
+      { role: 'system', content: systemPrompt + '\nDevuelve primero una lista breve de cambios propuestos y luego el contenido completo revisado dentro de un bloque de código. No asegures que el archivo sea importable si no conoces el formato exacto.' },
+      { role: 'user', content: `INSTRUCCIÓN: ${instruction}\n\nDOCUMENTO ORIGINAL:\n${documentText.slice(0, 40000)}` }
+    ]);
+    res.json({ revised });
+  } catch (e) { next(e); }
+});
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const dist = path.resolve(__dirname, '../dist');
+app.use(express.static(dist));
+app.get('*', (req, res, next) => {
+  if (req.path.startsWith('/api/')) return next();
+  res.sendFile(path.join(dist, 'index.html'), err => err && next(err));
+});
+app.use((err, _req, res, _next) => {
+  console.error(err);
+  res.status(err.status || 400).json({ error: err.message || 'Error interno.' });
+});
+
+const port = process.env.PORT || 3000;
+app.listen(port, '0.0.0.0', () => console.log(`PLC Assistant AI escuchando en ${port}`));
