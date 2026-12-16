@@ -80,16 +80,19 @@ function retryableProviderError(status, message = '') {
     /quota|rate.?limit|insufficient_quota|billing|temporarily unavailable|overloaded|timeout|fetch failed/i.test(message);
 }
 
-async function requestWithKey(messages, key, base, model) {
+async function requestWithKey(messages, key, base, model, timeoutMs = 60000) {
   const response = await fetch(base + '/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    signal: AbortSignal.timeout(120000),
+    signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
     body: JSON.stringify({ model, temperature: 0.2, max_tokens: 5000, messages })
   });
-  const data = await response.json().catch(() => ({}));
+  const rawBody = await response.text();
+  let data = {};
+  try { data = rawBody ? JSON.parse(rawBody) : {}; } catch { data = {}; }
   if (!response.ok) {
-    const error = new Error(data.error?.message || `Error del proveedor IA: ${response.status}`);
+    const providerMessage = data.error?.message || (rawBody && !/^\s*</.test(rawBody) ? rawBody.slice(0, 500) : '');
+    const error = new Error(providerMessage || `Error del proveedor IA: ${response.status}`);
     error.status = response.status;
     error.providerStatus = response.status;
     throw error;
@@ -126,7 +129,8 @@ async function askAI(messages, options = {}) {
   }
   const base = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
   const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-  const maxContinuations = options.requireComplete ? 3 : 0;
+  const maxContinuations = options.requireComplete ? 1 : 0;
+  const deadline = Date.now() + (options.totalTimeoutMs || 165000);
   let conversation = [...messages];
   let combined = '';
   let activeIndex = nextKeyIndex % keys.length;
@@ -134,9 +138,11 @@ async function askAI(messages, options = {}) {
   async function callProvider(payload) {
     let lastError;
     for (let offset = 0; offset < keys.length; offset++) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs < 1500) break;
       const index = (activeIndex + offset) % keys.length;
       try {
-        const result = await requestWithKey(payload, keys[index], base, model);
+        const result = await requestWithKey(payload, keys[index], base, model, Math.min(60000, remainingMs));
         activeIndex = index;
         nextKeyIndex = (index + 1) % keys.length;
         return result;
@@ -145,7 +151,14 @@ async function askAI(messages, options = {}) {
         if (!retryableProviderError(error.providerStatus || error.status, error.message)) throw error;
       }
     }
-    throw new Error(`Todas las claves configuradas fallaron o agotaron su cuota. Último error: ${lastError?.message || 'sin detalle'}`);
+    if (Date.now() >= deadline || deadline - Date.now() < 1500) {
+      const timeoutError = new Error('El análisis superó el tiempo máximo disponible. Prueba con una imagen más pequeña o vuelve a intentarlo.');
+      timeoutError.status = 504;
+      throw timeoutError;
+    }
+    const failure = new Error(`Todas las claves configuradas fallaron o agotaron su cuota. Último error: ${lastError?.message || 'sin detalle'}`);
+    failure.status = lastError?.status || 502;
+    throw failure;
   }
 
   for (let attempt = 0; attempt <= maxContinuations; attempt++) {
@@ -251,7 +264,7 @@ app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
           { type: 'text', text: `Analiza esta imagen PLC/electrónica (${req.file.originalname}). Entrega un informe didáctico, ordenado y completamente en español. Usa títulos y apartados separados. Traduce cualquier texto extranjero y explica cada elemento visible individualmente; no entregues solo una transcripción.` },
           { type: 'image_url', image_url: { url: `data:${mime};base64,${base64}`, detail: 'high' } }
         ]}
-      ], { requireComplete: true });
+      ], { requireComplete: false, totalTimeoutMs: 165000 });
       return res.json({ result, extractedText: `Informe visual de ${req.file.originalname}:\n\n${result}`, filename: req.file.originalname, visual: true });
     }
     const text = (await extractText(req.file)).trim();
@@ -261,7 +274,7 @@ app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
     const result = await askAI([
       { role: 'system', content: systemPrompt },
       { role: 'user', content: `Analiza el archivo ${req.file.originalname}. El contenido siguiente puede proceder de OCR y contener errores. Aplica estrictamente las reglas de evidencia: no completes datos ausentes, no inventes funciones por nombres y no confundas textos de menús con datos del PLC. Entrega el informe con los siete apartados obligatorios, en español claro y con cada bloque/red explicado por separado. Si el archivo solo muestra nombres de bloques y no su lógica, explica esa limitación.\n\nTEXTO EXTRAÍDO:\n${clipped}${extractionNotice}` }
-    ], { requireComplete: true });
+    ], { requireComplete: true, totalTimeoutMs: 165000 });
     res.json({ result, extractedText: clipped, filename: req.file.originalname, truncated: text.length > clipped.length });
   } catch (e) { next(e); }
 });
@@ -307,7 +320,9 @@ app.use((err, _req, res, _next) => {
   if (visionUnsupported) {
     return res.status(502).json({ error: 'El modelo configurado no admite imágenes. En Railway configura OPENAI_MODEL con un modelo de OpenRouter que tenga visión habilitada.' });
   }
-  res.status(err.status || 400).json({ error: message });
+  if (res.headersSent) return;
+  const status = Number.isInteger(err.status) && err.status >= 400 && err.status <= 599 ? err.status : 500;
+  res.status(status).json({ error: status === 500 ? 'Error interno del servidor. Revisa los registros e inténtalo nuevamente.' : message });
 });
 
 const port = process.env.PORT || 3000;
