@@ -2,6 +2,9 @@ import express from 'express';
 import multer from 'multer';
 import pdfParse from 'pdf-parse/lib/pdf-parse.js';
 import mammoth from 'mammoth';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { createCanvas } from '@napi-rs/canvas';
+import { createWorker } from 'tesseract.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,18 +14,51 @@ const upload = multer({
   limits: { fileSize: 15 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
-    const allowed = ['.pdf','.docx','.txt','.csv','.xml','.json','.st','.scl','.awl','.ld','.fbd','.il','.md','.log'];
+    const allowed = ['.pdf','.png','.jpg','.jpeg','.webp','.docx','.txt','.csv','.xml','.json','.st','.scl','.awl','.ld','.fbd','.il','.md','.log'];
     cb(allowed.includes(ext) ? null : new Error('Formato no admitido. Exporta el archivo a PDF, DOCX o texto.'), allowed.includes(ext));
   }
 });
 app.use(express.json({ limit: '8mb' }));
 
+async function ocrImage(buffer) {
+  const worker = await createWorker('spa+eng+ita');
+  try {
+    const result = await worker.recognize(buffer);
+    return result.data.text || '';
+  } finally {
+    await worker.terminate();
+  }
+}
+
+async function ocrPdf(buffer) {
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buffer), useSystemFonts: true }).promise;
+  const worker = await createWorker('spa+eng+ita');
+  const pages = [];
+  try {
+    const pageCount = Math.min(pdf.numPages, 12);
+    for (let pageNo = 1; pageNo <= pageCount; pageNo++) {
+      const page = await pdf.getPage(pageNo);
+      const viewport = page.getViewport({ scale: 1.6 });
+      const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      const result = await worker.recognize(canvas.toBuffer('image/png'));
+      pages.push(`[Página ${pageNo}]\\n${result.data.text || ''}`);
+    }
+    return pages.join('\\n\\n');
+  } finally {
+    await worker.terminate();
+    await pdf.destroy();
+  }
+}
+
 async function extractText(file) {
   const ext = path.extname(file.originalname).toLowerCase();
   if (ext === '.pdf') {
     const data = await pdfParse(file.buffer);
-    return data.text;
+    const text = (data.text || '').trim();
+    return text.length > 30 ? text : await ocrPdf(file.buffer);
   }
+  if (['.png','.jpg','.jpeg','.webp'].includes(ext)) return await ocrImage(file.buffer);
   if (ext === '.docx') {
     const data = await mammoth.extractRawText({ buffer: file.buffer });
     return data.value;
@@ -80,12 +116,26 @@ app.post('/api/live', async (req, res, next) => {
 app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Selecciona un archivo.' });
+    const ext = path.extname(req.file.originalname).toLowerCase();
+    const isImage = ['.png','.jpg','.jpeg','.webp'].includes(ext);
+    if (isImage) {
+      const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+      const base64 = req.file.buffer.toString('base64');
+      const result = await askAI([
+        { role: 'system', content: systemPrompt + ' Analiza la imagen como documentación técnica: reconoce texto, fabricante, modelo, bloques, contactos, bobinas, direcciones y conexiones que sean realmente visibles. Si algo no se distingue, dilo expresamente. No inventes el programa que no aparece.' },
+        { role: 'user', content: [
+          { type: 'text', text: `Analiza esta imagen PLC/electrónica (${req.file.originalname}). Transcribe lo legible y explica la lógica y los elementos visibles.` },
+          { type: 'image_url', image_url: { url: `data:${mime};base64,${base64}`, detail: 'high' } }
+        ]}
+      ]);
+      return res.json({ result, extractedText: '', filename: req.file.originalname, visual: true });
+    }
     const text = (await extractText(req.file)).trim();
-    if (!text) return res.status(422).json({ error: 'No se pudo extraer texto. Si es un PDF escaneado o una imagen, necesitará OCR.' });
+    if (!text) return res.status(422).json({ error: 'No se detectó texto. Comprueba que el escaneo tenga buena resolución y contraste.' });
     const clipped = text.slice(0, 55000);
     const result = await askAI([
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: `Analiza este archivo: ${req.file.originalname}\n\nEntrega: 1) tipo de contenido y fabricante probable; 2) lenguaje/estructura; 3) resumen funcional; 4) explicación de elementos importantes; 5) riesgos, ambigüedades y qué información falta. No inventes.\n\nCONTENIDO:\n${clipped}` }
+      { role: 'user', content: `Analiza este archivo: ${req.file.originalname}\\n\\nEntrega: 1) tipo de contenido y fabricante probable; 2) lenguaje/estructura; 3) resumen funcional; 4) explicación de elementos importantes; 5) riesgos, ambigüedades y qué información falta. No inventes.\\n\\nCONTENIDO EXTRAÍDO POR TEXTO/OCR:\\n${clipped}` }
     ]);
     res.json({ result, extractedText: clipped, filename: req.file.originalname, truncated: text.length > clipped.length });
   } catch (e) { next(e); }
