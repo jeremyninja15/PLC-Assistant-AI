@@ -71,10 +71,36 @@ async function extractText(file) {
   return file.buffer.toString('utf8');
 }
 
+const apiKeyOrder = [1, 2, 3, 4, 5].map(n => process.env[`OPENAI_API_KEY_${n}`]).filter(Boolean);
+if (process.env.OPENAI_API_KEY && !apiKeyOrder.includes(process.env.OPENAI_API_KEY)) apiKeyOrder.push(process.env.OPENAI_API_KEY);
+let nextKeyIndex = 0;
+
+function retryableProviderError(status, message = '') {
+  return [408, 409, 425, 429, 500, 502, 503, 504].includes(status) ||
+    /quota|rate.?limit|insufficient_quota|billing|temporarily unavailable|overloaded|timeout|fetch failed/i.test(message);
+}
+
+async function requestWithKey(messages, key, base, model) {
+  const response = await fetch(base + '/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    signal: AbortSignal.timeout(120000),
+    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 5000, messages })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error?.message || `Error del proveedor IA: ${response.status}`);
+    error.status = response.status;
+    error.providerStatus = response.status;
+    throw error;
+  }
+  return data;
+}
+
 async function askAI(messages, options = {}) {
-  const key = process.env.OPENAI_API_KEY;
-  if (!key) {
-    const error = new Error('Falta configurar OPENAI_API_KEY en las variables de entorno.');
+  const keys = apiKeyOrder;
+  if (!keys.length) {
+    const error = new Error('Faltan claves. Configura OPENAI_API_KEY_1 hasta OPENAI_API_KEY_5 en Railway.');
     error.status = 503;
     throw error;
   }
@@ -83,15 +109,27 @@ async function askAI(messages, options = {}) {
   const maxContinuations = options.requireComplete ? 3 : 0;
   let conversation = [...messages];
   let combined = '';
+  let activeIndex = nextKeyIndex % keys.length;
+
+  async function callProvider(payload) {
+    let lastError;
+    for (let offset = 0; offset < keys.length; offset++) {
+      const index = (activeIndex + offset) % keys.length;
+      try {
+        const result = await requestWithKey(payload, keys[index], base, model);
+        activeIndex = index;
+        nextKeyIndex = (index + 1) % keys.length;
+        return result;
+      } catch (error) {
+        lastError = error;
+        if (!retryableProviderError(error.providerStatus || error.status, error.message)) throw error;
+      }
+    }
+    throw new Error(`Todas las claves configuradas fallaron o agotaron su cuota. Último error: ${lastError?.message || 'sin detalle'}`);
+  }
+
   for (let attempt = 0; attempt <= maxContinuations; attempt++) {
-    const response = await fetch(base + '/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      signal: AbortSignal.timeout(120000),
-      body: JSON.stringify({ model, temperature: 0.2, max_tokens: 5000, messages: conversation })
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error?.message || `Error del proveedor IA: ${response.status}`);
+    const data = await callProvider(conversation);
     const choice = data.choices?.[0];
     let part = choice?.message?.content || '';
     if (Array.isArray(part)) part = part.map(item => item.text || '').join('');
@@ -138,13 +176,25 @@ Incluye ambigüedades, señales invertidas, datos ilegibles y límites del anál
 # 7. Resumen sencillo
 Explica en pocas frases lo que sí se puede concluir.
 
+ANÁLISIS DE LÓGICA PLC (OBLIGATORIO CUANDO HAYA REDES/BLOQUES):
+- Analiza el orden de ejecución que indique el entorno (por ejemplo, redes secuenciales dentro de OB1). No generalices una red aislada a todo el proyecto.
+- Identifica para cada variable/marca visible dónde se escribe y dónde se lee. Explica dependencias entre redes y el efecto del orden. Si la captura es parcial, limita las conclusiones a lo visible.
+- Distingue bobina normal, SET, RESET, flanco, temporizador y contador. No llames retención a una bobina normal; afirma enclavamiento solo si se ve auto-mantenimiento o instrucción equivalente.
+- Para cada salida física, describe las condiciones visibles que la activan y desactivan. Sigue la conexión lógica hasta la bobina; no supongas que una señal calculada participa en una salida.
+- Si un temporizador genera una marca/listo pero esa señal no aparece conectada a la lógica de salida visible, indica que no demuestra retrasar esa salida. Señala señales calculadas sin uso visible.
+- Distingue contacto lógico NO/NC del cableado físico y del tipo de pulsador/sensor. Un contacto NC no prueba cableado NC ni función fail-safe.
+- No llames "seguridad" a una condición ordinaria de alarma. Usa "condición/interbloqueo lógico"; la seguridad certificada requiere evidencia independiente.
+- No infieras NPN/PNP, tensión, polaridad, cableado, estado físico ni categoría de seguridad sin documentación.
+- No afirmes que el proyecto completo está compilado, cargado o en ejecución por una captura parcial o un mensaje de alcance ambiguo.
+- Cuando corresponda, añade "Dependencias y secuencia de ejecución" y "Señales no utilizadas o sin efecto demostrado".
+
 ESTILO: títulos claros, apartados separados, frases cortas y listas ordenadas. Una idea por párrafo. No repitas la misma información. Evita tablas enormes. No uses etiquetas HTML como saltos de línea. No entregues texto corrido ni una transcripción OCR en bruto. No generes tablas extensas: usa una tabla Markdown pequeña solo para términos traducidos y datos de identificación; para redes y bloques usa apartados individuales.
 
 CRITERIOS PLC: identifica Ladder/LD, FBD, ST, SFC o IL/AWL solo si hay evidencia visual o textual. En Ladder, diferencia contacto lógico normalmente abierto/cerrado, estado real de la entrada y tipo físico del pulsador/sensor; el símbolo lógico por sí solo no demuestra el cableado. No inventes direcciones, conexiones ni nombres de tags. No asegures que el programa compila o funciona en una máquina basándote solo en una captura o PDF. Distingue mensajes visibles de compilación de una validación real del proyecto completo. Si aparece un mensaje de compilación, indica exactamente qué alcance se puede verificar y no generalices al proyecto completo.
 
 SEGURIDAD: recomienda conservar el original y trabajar sobre una copia. Toda modificación debe validarse en simulador o banco de pruebas antes de considerar su uso. Nunca indiques intervenir maquinaria energizada.\n\nCONTROL DE COMPLETITUD: en los análisis de documentos, desarrolla todos los apartados aplicables y cada red/bloque visible. No acortes una explicación a mitad de frase. Si el archivo es extenso, prioriza cubrir cada elemento visible con una explicación breve antes que profundizar solo en los primeros. Finaliza el informe con una línea independiente que diga exactamente: INFORME COMPLETO.`;
 
-app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'PLC Assistant AI', aiConfigured: Boolean(process.env.OPENAI_API_KEY) }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'PLC Assistant AI', aiConfigured: apiKeyOrder.length > 0, configuredKeys: apiKeyOrder.length }));
 
 
 app.post('/api/live', async (req, res, next) => {
