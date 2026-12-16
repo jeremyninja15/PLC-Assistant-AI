@@ -94,6 +94,26 @@ async function requestWithKey(messages, key, base, model) {
     error.providerStatus = response.status;
     throw error;
   }
+
+  const choice = data.choices?.[0];
+  const message = choice?.message || {};
+  let content = message.content ?? message.output_text ?? '';
+  if (Array.isArray(content)) {
+    content = content.map(item => {
+      if (typeof item === 'string') return item;
+      return item?.text || item?.content || '';
+    }).join('');
+  }
+  if (typeof content !== 'string' || !content.trim()) {
+    const reason = choice?.finish_reason || 'sin finish_reason';
+    const detail = message.refusal ? ' El proveedor indicó una restricción de respuesta.' :
+      message.tool_calls?.length ? ' El proveedor devolvió una llamada a herramienta en vez de texto.' :
+      message.reasoning ? ' El proveedor devolvió razonamiento, pero ningún texto final.' : '';
+    const error = new Error(`El proveedor respondió sin contenido de texto (motivo: ${reason}).${detail}`);
+    error.status = 502;
+    error.providerStatus = 502;
+    throw error;
+  }
   return data;
 }
 
@@ -131,9 +151,9 @@ async function askAI(messages, options = {}) {
   for (let attempt = 0; attempt <= maxContinuations; attempt++) {
     const data = await callProvider(conversation);
     const choice = data.choices?.[0];
-    let part = choice?.message?.content || '';
-    if (Array.isArray(part)) part = part.map(item => item.text || '').join('');
-    if (!part) throw new Error('El proveedor IA devolvió una respuesta vacía.');
+    let part = choice?.message?.content ?? choice?.message?.output_text ?? '';
+    if (Array.isArray(part)) part = part.map(item => typeof item === 'string' ? item : (item?.text || item?.content || '')).join('');
+    if (typeof part !== 'string' || !part.trim()) throw new Error('El proveedor IA no entregó texto utilizable después de probar las claves disponibles.');
     combined += (combined ? '\n' : '') + part;
     const completeMarker = /(?:^|\n)INFORME COMPLETO\s*$/i.test(combined.trim());
     if (!options.requireComplete || completeMarker) {
