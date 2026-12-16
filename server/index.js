@@ -71,8 +71,10 @@ async function extractText(file) {
   return file.buffer.toString('utf8');
 }
 
-const apiKeyOrder = [1, 2, 3, 4, 5].map(n => process.env[`OPENAI_API_KEY_${n}`]).filter(Boolean);
-if (process.env.OPENAI_API_KEY && !apiKeyOrder.includes(process.env.OPENAI_API_KEY)) apiKeyOrder.push(process.env.OPENAI_API_KEY);
+const numberedApiKeys = [1, 2, 3, 4, 5].map(n => process.env[`OPENAI_API_KEY_${n}`]).filter(Boolean);
+// La clave antigua solo se usa como compatibilidad cuando no hay ninguna de las cinco numeradas.
+// Así nunca se muestra un contador superior a 5 ni se cuenta dos veces una credencial heredada.
+const apiKeyOrder = numberedApiKeys.length ? numberedApiKeys : (process.env.OPENAI_API_KEY ? [process.env.OPENAI_API_KEY] : []);
 let nextKeyIndex = 0;
 
 function retryableProviderError(status, message = '') {
