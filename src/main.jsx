@@ -118,7 +118,7 @@ function App() {
     const body = new FormData(); body.append('file', file);
     try {
       const r = await fetch('/api/analyze', { method: 'POST', body, signal: AbortSignal.timeout(210000) });
-      const data = await r.json();
+      const data = await readApiResponse(r);
       if (!r.ok) throw new Error(data.error || 'No se pudo analizar el archivo.');
       setDoc(data.extractedText); setFilename(data.filename); setAnalysis(data.result);
       setTab('analysis');
