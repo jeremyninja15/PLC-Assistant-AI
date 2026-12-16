@@ -42,9 +42,10 @@ async function ocrPdf(buffer) {
       const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
       await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
       const result = await worker.recognize(canvas.toBuffer('image/png'));
-      pages.push(`[Página ${pageNo}]\\n${result.data.text || ''}`);
+      pages.push(`[Página ${pageNo}]\n${result.data.text || ''}`);
     }
-    return pages.join('\\n\\n');
+    if (pdf.numPages > pageCount) pages.push(`[Aviso de cobertura] El PDF tiene ${pdf.numPages} páginas, pero el OCR procesó solo las primeras ${pageCount}. Las páginas restantes no se analizaron.`);
+    return pages.join('\n\n');
   } finally {
     await worker.terminate();
     await pdf.destroy();
@@ -81,12 +82,12 @@ async function askAI(messages, options = {}) {
   for (let attempt = 0; attempt <= maxContinuations; attempt++) {
     const response = await fetch(base + '/chat/completions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: \`Bearer \${key}\` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(120000),
       body: JSON.stringify({ model, temperature: 0.2, max_tokens: 5000, messages: conversation })
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error?.message || \`Error del proveedor IA: \${response.status}\`);
+    if (!response.ok) throw new Error(data.error?.message || `Error del proveedor IA: ${response.status}`);
     const choice = data.choices?.[0];
     let part = choice?.message?.content || '';
     if (Array.isArray(part)) part = part.map(item => item.text || '').join('');
@@ -182,6 +183,7 @@ app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
     const text = (await extractText(req.file)).trim();
     if (!text) return res.status(422).json({ error: 'No se detectó texto. Comprueba que el escaneo tenga buena resolución y contraste.' });
     const clipped = text.slice(0, 30000);
+    const extractionNotice = text.length > clipped.length ? `\n\nAVISO DE COBERTURA: el texto extraído tenía ${text.length} caracteres y se enviaron los primeros 30.000 para análisis. No afirmes que revisaste el contenido omitido.` : '';
     const result = await askAI([
       { role: 'system', content: systemPrompt },
       { role: 'user', content: `Analiza el archivo ${req.file.originalname}. El contenido siguiente puede proceder de OCR y contener errores. Aplica estrictamente las reglas de evidencia: no completes datos ausentes, no inventes funciones por nombres y no confundas textos de menús con datos del PLC. Entrega el informe con los siete apartados obligatorios, en español claro y con cada bloque/red explicado por separado. Si el archivo solo muestra nombres de bloques y no su lógica, explica esa limitación.\\n\\nTEXTO EXTRAÍDO:\\n${clipped}` }
