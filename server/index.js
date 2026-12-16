@@ -177,7 +177,12 @@ app.get('*', (req, res, next) => {
 });
 app.use((err, _req, res, _next) => {
   console.error(err);
-  res.status(err.status || 400).json({ error: err.message || 'Error interno.' });
+  const message = err.message || 'Error interno.';
+  const visionUnsupported = /image|vision|multimodal|modalit|unsupported|does not support/i.test(message);
+  if (visionUnsupported) {
+    return res.status(502).json({ error: 'El modelo configurado no admite imágenes. En Railway configura OPENAI_MODEL con un modelo de OpenRouter que tenga visión habilitada.' });
+  }
+  res.status(err.status || 400).json({ error: message });
 });
 
 const port = process.env.PORT || 3000;
