@@ -35,10 +35,10 @@ async function ocrPdf(buffer) {
   const worker = await createWorker('spa+eng+ita');
   const pages = [];
   try {
-    const pageCount = Math.min(pdf.numPages, 12);
+    const pageCount = Math.min(pdf.numPages, 8);
     for (let pageNo = 1; pageNo <= pageCount; pageNo++) {
       const page = await pdf.getPage(pageNo);
-      const viewport = page.getViewport({ scale: 1.6 });
+      const viewport = page.getViewport({ scale: 1.35 });
       const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
       await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
       const result = await worker.recognize(canvas.toBuffer('image/png'));
@@ -77,9 +77,11 @@ async function askAI(messages) {
   const response = await fetch(base + '/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    signal: AbortSignal.timeout(120000),
     body: JSON.stringify({
       model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
       temperature: 0.2,
+      max_tokens: 5000,
       messages
     })
   });
@@ -160,7 +162,7 @@ app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
     }
     const text = (await extractText(req.file)).trim();
     if (!text) return res.status(422).json({ error: 'No se detectó texto. Comprueba que el escaneo tenga buena resolución y contraste.' });
-    const clipped = text.slice(0, 55000);
+    const clipped = text.slice(0, 30000);
     const result = await askAI([
       { role: 'system', content: systemPrompt },
       { role: 'user', content: `Analiza el archivo ${req.file.originalname}. El contenido siguiente puede proceder de OCR y contener errores. Aplica estrictamente las reglas de evidencia: no completes datos ausentes, no inventes funciones por nombres y no confundas textos de menús con datos del PLC. Entrega el informe con los siete apartados obligatorios, en español claro y con cada bloque/red explicado por separado. Si el archivo solo muestra nombres de bloques y no su lógica, explica esa limitación.\\n\\nTEXTO EXTRAÍDO:\\n${clipped}` }
