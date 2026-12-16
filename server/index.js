@@ -215,7 +215,7 @@ Esta sección es OBLIGATORIA cuando el archivo contiene lógica de PLC. No te li
 - Si faltan redes, referencias cruzadas, símbolos o direcciones, indica qué parte del funcionamiento queda sin confirmar.
 # 6. Funcionamiento paso a paso
 Resume la secuencia visible en orden, relacionando redes entre sí. No repitas el apartado anterior: aquí muestra cómo evoluciona la lógica. Si no se puede reconstruir, explica qué falta.
-# 6. Riesgos, dudas y datos no confirmados
+# 7. Riesgos, dudas y datos no confirmados
 Incluye ambigüedades, señales invertidas, datos ilegibles y límites del análisis.
 # 8. Resumen sencillo
 Explica en pocas frases lo que sí se puede concluir.
@@ -233,6 +233,23 @@ ANÁLISIS DE LÓGICA PLC (OBLIGATORIO CUANDO HAYA REDES/BLOQUES):
 - Cuando corresponda, añade "Dependencias y secuencia de ejecución" y "Señales no utilizadas o sin efecto demostrado".
 
 ESTILO: títulos claros, apartados separados, frases cortas y listas ordenadas. Una idea por párrafo. No repitas la misma información. Evita tablas enormes. No uses etiquetas HTML como saltos de línea. No entregues texto corrido ni una transcripción OCR en bruto. No generes tablas extensas: usa una tabla Markdown pequeña solo para términos traducidos y datos de identificación; para redes y bloques usa apartados individuales.
+
+IDENTIFICACIÓN DEL FABRICANTE Y FAMILIA:
+- Antes de identificar el PLC, busca firmas de instrucciones, sintaxis, áreas de memoria, nomenclatura de temporizadores/contadores y formato de direcciones. No uses únicamente el aspecto visual del editor.
+- La sintaxis Omron con instrucciones numeradas entre paréntesis, por ejemplo MOV(021), MOVL(498) y TIM, es una evidencia fuerte de lógica Omron. Si aparecen juntas y son legibles, indica "familia/nomenclatura Omron probable" y explica qué evidencia lo respalda. No confundas una identificación probable de fabricante con el modelo exacto ni con una identificación confirmada del software.
+- CX-Programmer puede ser compatible con esa sintaxis, pero no afirmes que es el software exacto si no se ve su nombre o interfaz distintiva.
+- Compara con firmas de otros fabricantes solo cuando existan indicios suficientes. Si hay señales contradictorias, expón la contradicción y deja la identificación como no confirmada. Nunca fuerces Siemens por el estilo gráfico de Ladder.
+
+RECONSTRUCCIÓN VISUAL DE CADA RED LADDER (OBLIGATORIA EN IMÁGENES):
+- Lee cada red de izquierda a derecha, desde el carril de alimentación hasta el extremo derecho. Reconstruye primero el trazado de los conductores y uniones; después interpreta las etiquetas.
+- Distingue rigurosamente contactos en serie, ramas paralelas, puntos de unión, derivaciones hacia bloques y bobinas. Una rama paralela representa una condición OR; contactos en serie representan condiciones AND, siempre que la topología visible lo confirme.
+- Sigue cada conductor hasta su destino. No atribuyas una condición a una bobina si la rama no llega realmente a ella. Si un cruce no permite saber si hay unión, declara que no se distingue.
+- Registra por separado todos los elementos de una red: contactos, bobinas normales, SET/RSET, temporizadores, contadores y bloques de datos. No omitas una bobina situada al extremo derecho aunque el informe también describa una bobina SET/RSET en la misma red.
+- Si el mismo identificador aparece como contacto y como bobina, indícalo expresamente: señala en qué red se escribe y dónde se lee. No lo trates como dos variables distintas salvo que los identificadores completos sean diferentes.
+- Para cada red, presenta una expresión lógica simplificada solo si la conexión es legible. Identifica qué condiciones están en serie y cuáles en paralelo, y qué rama alimenta cada bobina o bloque.
+- En temporizadores, separa: condición que habilita la entrada del temporizador, número/identificador, base de tiempo, valor preseleccionado, contacto de finalización y destino de ese contacto. No digas que el temporizador retrasa una bobina si la conexión visible no lo demuestra. Si el contacto asociado es NC, explica que la condición lógica cambia según el estado del bit de temporizador; no infieras el estado actual.
+- Comprueba si las bobinas normales de una red escriben variables que se usan como contactos en redes posteriores. Explica el efecto posible del orden de ejecución y limita la conclusión al fragmento visible.
+- Si una imagen está recortada, borrosa o muestra etiquetas truncadas, no completes nombres ni direcciones. Usa el texto parcial exacto seguido de "no se alcanza a leer completo".
 
 CRITERIOS PLC: identifica Ladder/LD, FBD, ST, SFC o IL/AWL solo si hay evidencia visual o textual. En Ladder, diferencia contacto lógico normalmente abierto/cerrado, estado real de la entrada y tipo físico del pulsador/sensor; el símbolo lógico por sí solo no demuestra el cableado. No inventes direcciones, conexiones ni nombres de tags. No asegures que el programa compila o funciona en una máquina basándote solo en una captura o PDF. Distingue mensajes visibles de compilación de una validación real del proyecto completo. Si aparece un mensaje de compilación, indica exactamente qué alcance se puede verificar y no generalices al proyecto completo.
 
@@ -272,7 +289,7 @@ app.post('/api/analyze', upload.single('file'), async (req, res, next) => {
       const result = await askAI([
         { role: 'system', content: systemPrompt + ' Analiza la imagen como documentación técnica. Responde en español y organiza el informe con secciones numeradas y separadas; traduce cualquier texto extranjero legible e incluye el original entre paréntesis. Reconoce texto, fabricante, modelo, bloques, contactos, bobinas, direcciones y conexiones realmente visibles. Separa transcripción/traducción de explicación e interpretación. Si algo no se distingue, dilo expresamente. No inventes el programa que no aparece.' },
         { role: 'user', content: [
-          { type: 'text', text: `Analiza esta imagen PLC/electrónica (${req.file.originalname}). Entrega un informe didáctico, ordenado y completamente en español. Además de identificar y traducir los elementos, explica QUÉ HACE EL PROGRAMA EN CONJUNTO y qué proceso de la máquina controla: recorrido de señales, condiciones de arranque, secuencia, salidas/actuadores, parada y alarmas cuando estén visibles. No te limites a describir cada contacto por separado. Distingue la lógica PLC del circuito eléctrico físico; no inventes cableado.` },
+          { type: 'text', text: `Analiza esta imagen PLC/electrónica (${req.file.originalname}). Entrega un informe didáctico, ordenado y completamente en español. Antes de explicar el proceso, identifica la familia probable del PLC usando la sintaxis real de las instrucciones y no solo el aspecto gráfico. Reconstruye cada red siguiendo visualmente todos los conductores, ramas paralelas, contactos y bobinas de izquierda a derecha. No omitas bobinas normales al extremo derecho cuando también haya SET/RSET. Si una misma etiqueta aparece como contacto y bobina, explica esa relación de lectura/escritura. Para cada temporizador identifica por separado su habilitación, valor, base de tiempo y contacto asociado; no le atribuyas retardos que el trazado no demuestre. Después explica QUÉ HACE EL PROGRAMA EN CONJUNTO y qué proceso de la máquina controla: recorrido de señales, condiciones de activación, secuencia, salidas lógicas/físicas, parada y alarmas cuando estén visibles. No te limites a describir cada contacto por separado. Distingue la lógica PLC del circuito eléctrico físico; no inventes cableado.` },
           { type: 'image_url', image_url: { url: `data:${mime};base64,${base64}`, detail: 'high' } }
         ]}
       ], { requireComplete: false, totalTimeoutMs: 165000 });
