@@ -2,6 +2,23 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 
+async function readApiResponse(response) {
+  const raw = await response.text();
+  let data;
+  try { data = raw ? JSON.parse(raw) : {}; }
+  catch {
+    const status = response.status;
+    const detail = raw.trim().slice(0, 180);
+    throw new Error(status === 502 || status === 503 || status === 504
+      ? 'El servidor o el proveedor de IA no pudo completar la solicitud. Espera unos segundos e inténtalo otra vez.'
+      : `El servidor devolvió una respuesta inesperada (${status}). ${detail}`);
+  }
+  if (!response.ok && !data.error) {
+    data.error = `La solicitud falló (HTTP ${response.status}).`;
+  }
+  return data;
+}
+
 function App() {
   const [file, setFile] = useState(null);
   const [doc, setDoc] = useState('');
@@ -55,7 +72,7 @@ function App() {
       canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
       const image = canvas.toDataURL('image/jpeg', 0.72);
       const r = await fetch('/api/live', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ image, question: questionText || 'Describe brevemente lo que ves y destaca cualquier elemento técnico relevante.' }) });
-      const data = await r.json();
+      const data = await readApiResponse(r);
       if (!r.ok) throw new Error(data.error || 'No se pudo analizar la imagen.');
       setLiveAnswer(data.answer);
       if (questionText && liveVoice && 'speechSynthesis' in window) {
@@ -100,12 +117,12 @@ function App() {
     setBusy('analysis'); setError(''); setAnalysis(''); setMessages([]); setRevision('');
     const body = new FormData(); body.append('file', file);
     try {
-      const r = await fetch('/api/analyze', { method: 'POST', body });
+      const r = await fetch('/api/analyze', { method: 'POST', body, signal: AbortSignal.timeout(210000) });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || 'No se pudo analizar el archivo.');
       setDoc(data.extractedText); setFilename(data.filename); setAnalysis(data.result);
       setTab('analysis');
-    } catch (e) { setError(e.message); }
+    } catch (e) { setError(e.name === 'TimeoutError' ? 'El análisis tardó demasiado y se canceló. Prueba con una imagen más pequeña o vuelve a intentarlo.' : e.message); }
     finally { setBusy(''); }
   };
   const sendQuestion = async () => {
@@ -114,7 +131,7 @@ function App() {
     setMessages(next); setQuestion(''); setBusy('chat'); setError('');
     try {
       const r = await fetch('/api/chat', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ question:q, documentText:doc, history:messages }) });
-      const data = await r.json(); if (!r.ok) throw new Error(data.error || 'Error al consultar.');
+      const data = await readApiResponse(r); if (!r.ok) throw new Error(data.error || 'Error al consultar.');
       setMessages([...next, { role:'assistant', content:data.answer }]);
     } catch (e) { setError(e.message); }
     finally { setBusy(''); }
@@ -124,7 +141,7 @@ function App() {
     setBusy('revision'); setError('');
     try {
       const r = await fetch('/api/revise', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ instruction, documentText:doc }) });
-      const data = await r.json(); if (!r.ok) throw new Error(data.error || 'No se pudo generar la propuesta.');
+      const data = await readApiResponse(r); if (!r.ok) throw new Error(data.error || 'No se pudo generar la propuesta.');
       setRevision(data.revised); setTab('revision');
     } catch (e) { setError(e.message); }
     finally { setBusy(''); }
