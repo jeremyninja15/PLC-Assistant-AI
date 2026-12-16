@@ -55,9 +55,13 @@ async function ocrPdf(buffer) {
 async function extractText(file) {
   const ext = path.extname(file.originalname).toLowerCase();
   if (ext === '.pdf') {
-    const data = await pdfParse(file.buffer);
-    const text = (data.text || '').trim();
-    return text.length > 30 ? text : await ocrPdf(file.buffer);
+    let data = null;
+    try { data = await pdfParse(file.buffer); } catch { /* Los PDF escaneados pueden no contener una capa de texto válida. */ }
+    const text = (data?.text || '').trim();
+    const expectedText = Math.max(120, (data?.numpages || 1) * 45);
+    if (text.length >= expectedText) return text;
+    const ocr = await ocrPdf(file.buffer);
+    return [text, ocr].filter(Boolean).join('\n\n');
   }
   if (['.png','.jpg','.jpeg','.webp'].includes(ext)) return await ocrImage(file.buffer);
   if (ext === '.docx') {
@@ -94,7 +98,7 @@ async function askAI(messages, options = {}) {
     if (!part) throw new Error('El proveedor IA devolvió una respuesta vacía.');
     combined += (combined ? '\n' : '') + part;
     const completeMarker = /(?:^|\n)INFORME COMPLETO\s*$/i.test(combined.trim());
-    if (!options.requireComplete || (choice?.finish_reason !== 'length' && completeMarker)) {
+    if (!options.requireComplete || completeMarker) {
       return combined.replace(/\n?INFORME COMPLETO\s*$/i, '').trim();
     }
     if (attempt === maxContinuations) {
