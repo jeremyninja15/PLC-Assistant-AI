@@ -55,8 +55,7 @@ function App() {
     const url = URL.createObjectURL(blob); const a = document.createElement('a');
     a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
   };
-  const pretty = (s) => s.split('
-').map((line,i) => <p key={i}>{line || '\u00a0'}</p>);
+  const pretty = (s) => s.split('\\n').map((line,i) => <p key={i}>{line || '\u00a0'}</p>);
   return <div className="shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-icon">PLC</div><div><b>PLC Assistant</b><small>INDUSTRIAL AI</small></div></div>
