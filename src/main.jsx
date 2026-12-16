@@ -132,20 +132,36 @@ function App() {
     const url = URL.createObjectURL(blob); const a = document.createElement('a');
     a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
   };
-  const pretty = (s) => s.split(/\r?\n/).map((line,i) => {
-    const value = line.trim();
-    if (!value) return <p className="report-space" key={i} />;
-    const heading = value.match(/^#{1,4}\s+(.+)$/);
-    if (heading) return <h3 className="report-heading" key={i}>{heading[1]}</h3>;
-    const numbered = value.match(/^\d+[.)]\s+(.+)$/);
-    if (numbered) return <p className="report-list-item" key={i}><b>{value.match(/^\d+[.)]/)[0]}</b> {numbered[1]}</p>;
-    if (/^[-•*]\s+/.test(value)) return <p className="report-list-item" key={i}>• {value.replace(/^[-•*]\s+/, '')}</p>;
-    if (/^(HECHO VISIBLE|TRADUCCIÓN|INTERPRETACIÓN|DATO NO CONFIRMADO|CONCLUSIÓN|RESUMEN)\s*:/i.test(value)) {
-      const parts = value.split(/:(.*)/s);
-      return <p key={i}><b>{parts[0]}:</b>{parts[1]}</p>;
+  const inlineText = (value, keyPrefix = 'in') => String(value).split(/(\\*\\*[^*]+\\*\\*)/g).map((part,index) => part.startsWith('**') && part.endsWith('**') ? <strong key={keyPrefix+index}>{part.slice(2,-2)}</strong> : part);
+  const pretty = (s) => {
+    const lines = String(s || '').replace(/<br\\s*\\/?\\s*>/gi, '\\n').split(/\\r?\\n/);
+    const nodes = [];
+    for (let i=0; i<lines.length;) {
+      const value = lines[i].trim();
+      if (!value) { i++; continue; }
+      if (value.startsWith('|')) {
+        const tableLines = [];
+        while (i<lines.length && lines[i].trim().startsWith('|')) tableLines.push(lines[i++].trim());
+        const rows = tableLines.filter(row => !/^\\|?\\s*:?-{3,}/.test(row));
+        if (rows.length) {
+          const cells = row => row.replace(/^\\|/,'').replace(/\\|$/,'').split('|').map(cell=>cell.trim());
+          const headers = cells(rows[0]);
+          nodes.push(<div className="report-table-wrap" key={'table'+i}><table className="report-table"><thead><tr>{headers.map((cell,k)=><th key={k}>{inlineText(cell,'h'+k)}</th>)}</tr></thead><tbody>{rows.slice(1).map((row,r)=><tr key={r}>{cells(row).map((cell,k)=><td key={k}>{inlineText(cell,'c'+r+'-'+k)}</td>)}</tr>)}</tbody></table></div>);
+        }
+        continue;
+      }
+      const heading = value.match(/^(#{1,4})\\s+(.+)$/);
+      if (heading) { nodes.push(<h3 className="report-heading" key={i}>{inlineText(heading[2])}</h3>); i++; continue; }
+      if (/^[-*_]{3,}$/.test(value)) { nodes.push(<hr className="report-divider" key={i}/>); i++; continue; }
+      const numbered = value.match(/^(\\d+)[.)]\\s+(.+)$/);
+      if (numbered) { nodes.push(<p className="report-list-item" key={i}><b>{numbered[1]}.</b> {inlineText(numbered[2])}</p>); i++; continue; }
+      if (/^[-•*]\\s+/.test(value)) { nodes.push(<p className="report-list-item" key={i}>• {inlineText(value.replace(/^[-•*]\\s+/,''))}</p>); i++; continue; }
+      const label = value.match(/^(HECHO VISIBLE|VISIBLE|TRADUCCIÓN|INTERPRETACIÓN|EXPLICACIÓN|DATO NO CONFIRMADO|NO CONFIRMADO|CONCLUSIÓN|RESUMEN)\\s*:\\s*(.*)$/i);
+      if (label) { nodes.push(<p key={i}><b>{label[1]}:</b> {inlineText(label[2])}</p>); i++; continue; }
+      nodes.push(<p key={i}>{inlineText(value)}</p>); i++;
     }
-    return <p key={i}>{value}</p>;
-  });
+    return nodes;
+  };
   return <div className="shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-icon">PLC</div><div><b>PLC Assistant</b><small>INDUSTRIAL AI</small></div></div>
