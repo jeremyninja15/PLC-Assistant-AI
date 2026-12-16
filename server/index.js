@@ -76,7 +76,7 @@ if (process.env.OPENAI_API_KEY && !apiKeyOrder.includes(process.env.OPENAI_API_K
 let nextKeyIndex = 0;
 
 function retryableProviderError(status, message = '') {
-  return [408, 409, 425, 429, 500, 502, 503, 504].includes(status) ||
+  return [401, 402, 403, 408, 409, 425, 429, 500, 502, 503, 504].includes(status) ||
     /quota|rate.?limit|insufficient_quota|billing|temporarily unavailable|overloaded|timeout|fetch failed/i.test(message);
 }
 
