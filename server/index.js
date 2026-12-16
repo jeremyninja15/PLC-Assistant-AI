@@ -66,7 +66,7 @@ async function extractText(file) {
   return file.buffer.toString('utf8');
 }
 
-async function askAI(messages) {
+async function askAI(messages, options = {}) {
   const key = process.env.OPENAI_API_KEY;
   if (!key) {
     const error = new Error('Falta configurar OPENAI_API_KEY en las variables de entorno.');
@@ -74,20 +74,39 @@ async function askAI(messages) {
     throw error;
   }
   const base = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
-  const response = await fetch(base + '/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    signal: AbortSignal.timeout(120000),
-    body: JSON.stringify({
-      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-      temperature: 0.2,
-      max_tokens: 5000,
-      messages
-    })
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error?.message || `Error del proveedor IA: ${response.status}`);
-  return data.choices?.[0]?.message?.content || 'No se recibió contenido del modelo.';
+  const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+  const maxContinuations = options.requireComplete ? 3 : 0;
+  let conversation = [...messages];
+  let combined = '';
+  for (let attempt = 0; attempt <= maxContinuations; attempt++) {
+    const response = await fetch(base + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: \`Bearer \${key}\` },
+      signal: AbortSignal.timeout(120000),
+      body: JSON.stringify({ model, temperature: 0.2, max_tokens: 5000, messages: conversation })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error?.message || \`Error del proveedor IA: \${response.status}\`);
+    const choice = data.choices?.[0];
+    let part = choice?.message?.content || '';
+    if (Array.isArray(part)) part = part.map(item => item.text || '').join('');
+    if (!part) throw new Error('El proveedor IA devolvió una respuesta vacía.');
+    combined += (combined ? '\n' : '') + part;
+    const completeMarker = /(?:^|\n)INFORME COMPLETO\s*$/i.test(combined.trim());
+    if (!options.requireComplete || (choice?.finish_reason !== 'length' && completeMarker)) {
+      return combined.replace(/\n?INFORME COMPLETO\s*$/i, '').trim();
+    }
+    if (attempt === maxContinuations) {
+      return combined.replace(/\n?INFORME COMPLETO\s*$/i, '').trim() +
+        '\n\n**AVISO DE INTEGRIDAD:** el proveedor alcanzó el límite de generación y no confirmó que el informe estuviera completo. Revisa el contenido antes de utilizarlo.';
+    }
+    conversation = [
+      ...conversation,
+      { role: 'assistant', content: part },
+      { role: 'user', content: 'Continúa exactamente desde la última frase, sin repetir contenido. Termina únicamente cuando hayas completado todos los apartados y añade en una línea final: INFORME COMPLETO.' }
+    ];
+  }
+  return combined.trim();
 }
 
 const systemPrompt = `Eres PLC Assistant AI, un instructor técnico de automatización industrial. Tu objetivo es que una persona que está aprendiendo PLC entienda el documento sin tener que traducirlo ni descifrar un informe desordenado.
@@ -114,11 +133,11 @@ Incluye ambigüedades, señales invertidas, datos ilegibles y límites del anál
 # 7. Resumen sencillo
 Explica en pocas frases lo que sí se puede concluir.
 
-ESTILO: títulos claros, apartados separados, frases cortas y listas ordenadas. Una idea por párrafo. No repitas la misma información. Evita tablas enormes. No uses etiquetas HTML como saltos de línea. No entregues texto corrido ni una transcripción OCR en bruto.
+ESTILO: títulos claros, apartados separados, frases cortas y listas ordenadas. Una idea por párrafo. No repitas la misma información. Evita tablas enormes. No uses etiquetas HTML como saltos de línea. No entregues texto corrido ni una transcripción OCR en bruto. No generes tablas extensas: usa una tabla Markdown pequeña solo para términos traducidos y datos de identificación; para redes y bloques usa apartados individuales.
 
-CRITERIOS PLC: identifica Ladder/LD, FBD, ST, SFC o IL/AWL solo si hay evidencia visual o textual. En Ladder, diferencia contacto lógico normalmente abierto/cerrado, estado real de la entrada y tipo físico del pulsador/sensor; el símbolo lógico por sí solo no demuestra el cableado. No inventes direcciones, conexiones ni nombres de tags. No asegures que el programa compila o funciona en una máquina basándote solo en una captura o PDF. Distingue mensajes visibles de compilación de una validación real del proyecto completo.
+CRITERIOS PLC: identifica Ladder/LD, FBD, ST, SFC o IL/AWL solo si hay evidencia visual o textual. En Ladder, diferencia contacto lógico normalmente abierto/cerrado, estado real de la entrada y tipo físico del pulsador/sensor; el símbolo lógico por sí solo no demuestra el cableado. No inventes direcciones, conexiones ni nombres de tags. No asegures que el programa compila o funciona en una máquina basándote solo en una captura o PDF. Distingue mensajes visibles de compilación de una validación real del proyecto completo. Si aparece un mensaje de compilación, indica exactamente qué alcance se puede verificar y no generalices al proyecto completo.
 
-SEGURIDAD: recomienda conservar el original y trabajar sobre una copia. Toda modificación debe validarse en simulador o banco de pruebas antes de considerar su uso. Nunca indiques intervenir maquinaria energizada.`;
+SEGURIDAD: recomienda conservar el original y trabajar sobre una copia. Toda modificación debe validarse en simulador o banco de pruebas antes de considerar su uso. Nunca indiques intervenir maquinaria energizada.\n\nCONTROL DE COMPLETITUD: en los análisis de documentos, desarrolla todos los apartados aplicables y cada red/bloque visible. No acortes una explicación a mitad de frase. Si el archivo es extenso, prioriza cubrir cada elemento visible con una explicación breve antes que profundizar solo en los primeros. Finaliza el informe con una línea independiente que diga exactamente: INFORME COMPLETO.`;
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'PLC Assistant AI', aiConfigured: Boolean(process.env.OPENAI_API_KEY) }));
 
